@@ -59,10 +59,7 @@ done
 # Python sources
 install -m 0644 %{_sourcedir}/src/Auryn.py        %{buildroot}%{_datadir}/auryn/Auryn.py
 install -m 0644 %{_sourcedir}/src/Auryn.ui        %{buildroot}%{_datadir}/auryn/Auryn.ui
-install -m 0644 %{_sourcedir}/src/core/__init__.py %{buildroot}%{_datadir}/auryn/core/__init__.py
-install -m 0644 %{_sourcedir}/src/core/errors.py  %{buildroot}%{_datadir}/auryn/core/errors.py
-install -m 0644 %{_sourcedir}/src/core/status.py  %{buildroot}%{_datadir}/auryn/core/status.py
-install -m 0644 %{_sourcedir}/src/core/version.py %{buildroot}%{_datadir}/auryn/core/version.py
+install -m 0644 %{_sourcedir}/src/core/*.py     %{buildroot}%{_datadir}/auryn/core/
 # Bake the resolved version into the installed core/version.py so that
 # `auryn --version`, the About dialog and the window title match the package
 # metadata (no GitHub env vars exist on the user's machine at runtime).
@@ -96,10 +93,7 @@ ln -s Auryn %{buildroot}%{_bindir}/auryn
 %dir %{_datadir}/auryn/core
 %{_datadir}/auryn/Auryn.py
 %{_datadir}/auryn/Auryn.ui
-%{_datadir}/auryn/core/__init__.py
-%{_datadir}/auryn/core/errors.py
-%{_datadir}/auryn/core/status.py
-%{_datadir}/auryn/core/version.py
+%{_datadir}/auryn/core/*.py
 %{_datadir}/applications/Auryn.desktop
 %{_datadir}/icons/hicolor/scalable/apps/Auryn.svg
 %{_datadir}/icons/hicolor/16x16/apps/Auryn.png
