@@ -33,6 +33,8 @@ QUALITY_VALUES = ["0", "1", "2", "3", "4"]
 
 MIN_QUALITY = 0
 MAX_QUALITY = len(QUALITY_VALUES) - 1  # 4 — absolute ceiling of the scale
+LOSSLESS_FROM = 2  # first tier that promises FLAC
+HIRES_FROM = 3     # first tier that promises 24-bit
 
 # Per-service support on the scale above.
 #   ``max``               highest quality streamrip accepts for the service;
@@ -43,8 +45,11 @@ MAX_QUALITY = len(QUALITY_VALUES) - 1  # 4 — absolute ceiling of the scale
 # Deezer    : its quality table has 3 rows (0..2); >2 raises IndexError on every
 #             track — the root-cause crash this module exists to prevent.
 # Qobuz     : full range 0..4 (keeps Auryn's current high-quality behaviour).
-# TIDAL     : tops out at hi-res/MQA (3); 4 is not a real TIDAL tier, and the
-#             hi-res tier is treated as experimental.
+# TIDAL     : tops out at 3; 4 raises KeyError in streamrip. streamrip 2.1.0
+#             sends 3 as the retired MQA tier (``HI_RES``), not as
+#             ``HI_RES_LOSSLESS``, and never checks which tier TIDAL answered
+#             with. The result can be AAC, so 3 is treated as experimental and
+#             the files are checked afterwards (see ``core.audio_probe``).
 # SoundCloud: a single ~128 kbps stream (0); higher values are meaningless.
 _SERVICES = {
     "deezer":     {"display": "Deezer",     "max": 2, "experimental_from": None},
@@ -132,7 +137,7 @@ def quality_label(quality):
 def is_experimental(service, quality):
     """True if the (clamped) quality is a flaky/experimental tier for *service*.
 
-    Currently only TIDAL's hi-res/MQA tier; used to surface a gentle note
+    Currently only TIDAL's hi-res tier; used to surface a gentle note
     without blocking or downgrading the download.
     """
     threshold = _SERVICES.get(service, {}).get("experimental_from")

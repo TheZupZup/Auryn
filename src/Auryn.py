@@ -30,6 +30,7 @@ from core import metadata
 from core import streamrip_status
 from core import log_format
 from core import download_session as dsession
+from core import audio_probe
 from core import deezer
 from core import library
 from core import quality as qual
@@ -640,6 +641,7 @@ class AurynApp:
         self._download_history     = []
         self._current_history_entry = None
         self._dest_dirs_snapshot   = set()
+        self._dest_audio_snapshot  = {}
         self._queue                 = []
         self._current_queue_item    = None
         self._queue_seq             = 0
@@ -657,6 +659,7 @@ class AurynApp:
         self._album_meta            = None
         self._active_is_playlist    = False
         self._active_quality        = None
+        self._quality_downgraded    = False
         # Structured per-track progress view (purely observational; never
         # touches the streamrip download pipeline). The raw log lives on its
         # own tab and stays the source of truth for debugging.
@@ -906,6 +909,20 @@ class AurynApp:
                     if os.path.isdir(os.path.join(base, name))}
         except OSError:
             return set()
+
+    @staticmethod
+    def _snapshot_dest_audio(base):
+        """Map each audio file directly in *base* to its (mtime, size)."""
+        found = {}
+        try:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    if library.is_audio_file(entry.name) and entry.is_file():
+                        info = entry.stat()
+                        found[entry.path] = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            pass
+        return found
 
     @staticmethod
     def _detect_new_folder(base, snapshot):
@@ -1209,6 +1226,7 @@ class AurynApp:
             return
         os.makedirs(self._dest_folder, exist_ok=True)
         self._dest_dirs_snapshot    = self._snapshot_dest_dirs(self._dest_folder)
+        self._dest_audio_snapshot   = self._snapshot_dest_audio(self._dest_folder)
         self._current_history_entry = self._history_add_entry(url)
         self.btn_download.set_sensitive(False)
         self.btn_stop.show()
@@ -1222,6 +1240,7 @@ class AurynApp:
         self._album_meta          = None
         self._active_is_playlist  = url_is_playlist(url)
         self._active_quality      = None
+        self._quality_downgraded  = False
         self._reset_streamrip_signals()
         self._dl_session          = dsession.DownloadSession()
         self._progress_reset()
@@ -2016,13 +2035,13 @@ class AurynApp:
                     self._log,
                     "ℹ️  " + qual.clamp_message(active_service, quality) + "\n",
                     "info")
-            elif active_service and qual.is_experimental(active_service, quality):
+            if active_service and qual.is_experimental(active_service, quality):
                 GLib.idle_add(
                     self._log,
-                    "ℹ️  {} {} is experimental in streamrip.\n".format(
-                        qual.service_display_name(active_service),
-                        qual.quality_label(
-                            qual.clamp_quality(active_service, quality))),
+                    "ℹ️  {} hi-res is experimental in streamrip and can come "
+                    "back as AAC. The files are checked after the "
+                    "download.\n".format(
+                        qual.service_display_name(active_service)),
                     "info")
 
             ok, err, changed = tidal_auth.apply_streamrip_config_updates(
@@ -2885,11 +2904,6 @@ class AurynApp:
     # are no longer being written), preserves streamrip's track names, track
     # numbers, embedded tags and cover.jpg, never overwrites a different file,
     # and on ANY failure leaves every file exactly where streamrip wrote it.
-    #
-    # FLAC bit-depth / sample-rate per streamrip quality tier (2..4), used to
-    # label the <Quality> folder for lossless downloads. Lossy formats get a
-    # container-only label (MP3/AAC have no meaningful bit depth).
-    _FLAC_QUALITY_SPECS = {2: (16, 44100), 3: (24, 96000), 4: (24, 192000)}
 
     def _organize_download(self, folder):
         """Reorganise *folder* into the library tree; return the recorded folder.
@@ -2947,7 +2961,7 @@ class AurynApp:
         if not files:
             return None
         names = [os.path.basename(p) for p in files]
-        quality = self._quality_folder_label(names)
+        quality = self._quality_folder_label(files)
         moves = library.plan_album_layout(
             names,
             album_artist=artist or library.FALLBACK_ARTIST,
@@ -2984,21 +2998,19 @@ class AurynApp:
         self._cleanup_empty_dirs(folder, base)
         return dest_dir
 
-    def _quality_folder_label(self, names):
+    @staticmethod
+    def _quality_folder_label(files):
         """Build the <Quality> folder label from the files actually written."""
-        container = library.dominant_container(names) or "Audio"
-        bit = rate = None
-        if container == "FLAC":
-            service = qual.service_for_url(self._active_url)
-            clamped = (qual.clamp_quality(service, self._active_quality)
-                       if service else self._active_quality)
-            try:
-                spec = self._FLAC_QUALITY_SPECS.get(int(clamped))
-            except (TypeError, ValueError):
-                spec = None
-            if spec:
-                bit, rate = spec
-        return library.quality_folder(container, bit, rate)
+        formats = []
+        for path in files:
+            if not library.is_audio_file(path):
+                continue
+            fmt = audio_probe.probe(path)
+            if fmt is None:
+                fmt = (library.container_label(os.path.splitext(path)[1]),
+                       None, None)
+            formats.append(tuple(fmt))
+        return library.album_quality_folder(formats)
 
     @staticmethod
     def _collect_files(folder):
@@ -3085,14 +3097,80 @@ class AurynApp:
             except OSError:
                 pass
 
+    # ── Delivered-quality check ───────────────────────────────────────────
+    #
+    # streamrip does not say when a service answers with a lower tier than the
+    # one requested, so the finished files are the only reliable source.
+
+    def _downloaded_audio_files(self, folder):
+        """Audio files this run wrote: in *folder*, or loose in the destination.
+
+        streamrip saves single tracks straight into the destination root, so
+        without a new folder the root is compared with its pre-download state.
+        """
+        if folder:
+            return [p for p in self._collect_files(folder)
+                    if library.is_audio_file(p)]
+        before = self._dest_audio_snapshot
+        return [p for p, stamp in
+                self._snapshot_dest_audio(self._dest_folder).items()
+                if before.get(p) != stamp]
+
+    def _check_delivered_quality(self, folder):
+        """Report the real format of the new files.
+
+        Sets ``_quality_downgraded`` when lossless was requested and any file
+        is lossy.
+        """
+        files = sorted(self._downloaded_audio_files(folder))
+        if not files:
+            self._log("ℹ️  No new audio files found to check.\n", "info")
+            return
+        probed = [(path, audio_probe.probe(path)) for path in files]
+        formats = [fmt for _path, fmt in probed if fmt]
+        unknown = len(probed) - len(formats)
+        if unknown:
+            self._log(f"⚠  Could not read the audio format of {unknown} "
+                      "file(s).\n", "error")
+        if not formats:
+            return
+        summary = audio_probe.summarize(formats)
+        self._log(f"🎧  Downloaded format: {summary}\n", "info")
+        self._set_meta("Album Quality", summary)
+
+        service = qual.service_for_url(self._active_url)
+        requested = qual.clamp_quality(service, self._active_quality)
+        lossy = [(path, fmt) for path, fmt in probed
+                 if fmt and not fmt.lossless]
+        if lossy and requested >= qual.LOSSLESS_FROM:
+            self._quality_downgraded = True
+            self._log(
+                f"⚠  {qual.service_display_name(service)} did not deliver "
+                f"lossless audio for {len(lossy)} of {len(files)} file(s):\n",
+                "error")
+            for path, fmt in lossy:
+                self._log(f"    {os.path.basename(path)}: {fmt}\n", "error")
+        elif (requested >= qual.HIRES_FROM
+                and any(f.lossless and f.bit_depth <= 16 for f in formats)):
+            self._log("ℹ️  Hi-res was requested, but some or all files are "
+                      "16-bit.\n", "info")
+
     def _finish_full_success(self):
-        self._set_status("✅  Download complete!", "ok")
         self.progress_bar.set_fraction(1.0)
-        self._log("\n✅  All downloads finished!\n", "ok")
-        folder = self._detect_new_folder(self._dest_folder, self._dest_dirs_snapshot) or self._dest_folder
-        folder = self._organize_download(folder)
-        self._history_set_status(self._current_history_entry, "Completed", folder=folder)
-        self._queue_set_status(self._current_queue_item, "Completed")
+        folder = self._detect_new_folder(self._dest_folder, self._dest_dirs_snapshot)
+        self._check_delivered_quality(folder)
+        if self._quality_downgraded:
+            outcome = "Warning"
+            self._set_status(
+                "⚠  Downloaded, but not in lossless quality. Check the log.",
+                "error")
+        else:
+            outcome = "Completed"
+            self._set_status("✅  Download complete!", "ok")
+            self._log("\n✅  All downloads finished!\n", "ok")
+        folder = self._organize_download(folder or self._dest_folder)
+        self._history_set_status(self._current_history_entry, outcome, folder=folder)
+        self._queue_set_status(self._current_queue_item, outcome)
 
     def _finish_with_warnings(self):
         self.progress_bar.set_fraction(1.0)
@@ -3105,6 +3183,7 @@ class AurynApp:
         # Some tracks may still have landed; keep the folder link if one
         # was created so partial results stay reachable.
         folder = self._detect_new_folder(self._dest_folder, self._dest_dirs_snapshot)
+        self._check_delivered_quality(folder)
         if folder:
             folder = self._organize_download(folder)
         self._history_set_status(self._current_history_entry, "Warning", folder=folder)
@@ -3158,6 +3237,11 @@ class AurynApp:
             self._progress_set_summary(
                 '<span foreground="#e0a83b" size="small" weight="bold">'
                 '⏹  Download stopped.</span>')
+        elif (self._quality_downgraded
+                and final_outcome == streamrip_status.SUCCESS):
+            self._progress_set_summary(
+                '<span foreground="#e0a83b" size="small" weight="bold">'
+                '⚠  Not all files are lossless. Details in Raw Log.</span>')
 
         self._post_download_config_audit()
         tidal_corrupted = (

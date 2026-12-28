@@ -262,22 +262,19 @@ def container_label(ext):
     return _CONTAINER_LABELS.get(e, e.lstrip(".").upper() or "Audio")
 
 
-def dominant_container(filenames):
-    """Most common audio container label among *filenames*, or ``""``.
+def album_quality_folder(formats):
+    """<Quality> folder name for an album's ``(codec, bit_depth, rate)`` tuples.
 
-    Used to label the <Quality> folder from the files actually written, so the
-    label reflects reality even if the requested quality was downgraded.
+    Specs are only named when every track shares them, and a mixed album says
+    so, so lossy tracks never end up under a plain ``FLAC`` label.
     """
-    counts = {}
-    for name in filenames:
-        if is_audio_file(name):
-            _, ext = _split_ext(str(name))
-            ext = ext.lower()
-            counts[ext] = counts.get(ext, 0) + 1
-    if not counts:
-        return ""
-    best = max(counts, key=lambda e: (counts[e], e))
-    return container_label(best)
+    formats = set(formats)
+    if len(formats) == 1:
+        return quality_folder(*formats.pop())
+    codecs = sorted({codec for codec, _bits, _rate in formats})
+    if len(codecs) > 1:
+        return quality_folder(f"Mixed ({' + '.join(codecs)})")
+    return quality_folder(codecs[0] if codecs else "Audio")
 
 
 # ── m3u playlist body ──────────────────────────────────────────────────────
