@@ -101,6 +101,8 @@ jobs:
             exit 1
           fi
           echo "OK: .deb Architecture=all, baked version=${baked}"
+          # Importing the packaged app fails if a core module was left out.
+          python3 "${tmp}/usr/share/auryn/Auryn.py" --version
 
       - name: Lint .deb (informational)
         run: lintian --no-tag-display-limit dist/*.deb || true
@@ -165,6 +167,8 @@ jobs:
             exit 1
           fi
           echo "OK: .rpm ARCH=noarch, baked version=${baked}"
+          # Importing the packaged app fails if a core module was left out.
+          python3 "${tmp}/usr/share/auryn/Auryn.py" --version
 
       - name: Lint .rpm (informational)
         run: rpmlint dist/*.rpm || true

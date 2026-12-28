@@ -46,10 +46,7 @@ done
 # Python sources
 install -m 0644 src/Auryn.py "${PKG_ROOT}/usr/share/auryn/Auryn.py"
 install -m 0644 src/Auryn.ui "${PKG_ROOT}/usr/share/auryn/Auryn.ui"
-install -m 0644 src/core/__init__.py "${PKG_ROOT}/usr/share/auryn/core/__init__.py"
-install -m 0644 src/core/errors.py "${PKG_ROOT}/usr/share/auryn/core/errors.py"
-install -m 0644 src/core/status.py "${PKG_ROOT}/usr/share/auryn/core/status.py"
-install -m 0644 src/core/version.py "${PKG_ROOT}/usr/share/auryn/core/version.py"
+install -m 0644 src/core/*.py "${PKG_ROOT}/usr/share/auryn/core/"
 # Bake the resolved version into the installed core/version.py so that
 # `auryn --version`, the About dialog and the window title all report the same
 # version as the package metadata (especially on tag builds where VERSION
