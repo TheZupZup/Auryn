@@ -265,11 +265,14 @@ def test_container_label():
     assert library.container_label(".weird") == "WEIRD"
 
 
-def test_dominant_container():
-    assert library.dominant_container(
-        ["a.flac", "b.flac", "cover.jpg"]) == "FLAC"
-    assert library.dominant_container(["a.mp3", "b.mp3"]) == "MP3"
-    assert library.dominant_container(["cover.jpg"]) == ""
+def test_album_quality_folder():
+    cd, hires, aac = ("FLAC", 16, 44100), ("FLAC", 24, 96000), ("AAC", None, 44100)
+    label = library.album_quality_folder
+    assert label([cd, cd]) == "FLAC (16B-44100kHz)"
+    assert label([aac]) == "AAC"
+    assert label([cd, hires]) == "FLAC"
+    assert label([cd, hires, aac]) == "Mixed (AAC + FLAC)"
+    assert label([]) == "Audio"
 
 
 # ── m3u body ───────────────────────────────────────────────────────────────

@@ -105,6 +105,8 @@ services you access.
 > **Deezer is recommended** for large-catalog workflows. **Qobuz is best for
 > Hi-Res albums.** **TIDAL is experimental** due to upstream authentication
 > behaviour and may require re-authenticating through streamrip.
+> TIDAL can also answer a FLAC or Max request with AAC. Auryn reads the real
+> format from the downloaded files and warns you when that happens.
 >
 > You provide your own account credentials. Auryn ships no application IDs,
 > secrets, or API keys.

@@ -18,6 +18,8 @@ import types
 
 import pytest
 
+import audio_samples
+
 try:
     import Auryn
 except Exception as exc:  # pragma: no cover - defensive: never break the suite
@@ -50,7 +52,6 @@ def _app(base, *, is_playlist=False, album_meta=None,
     s._active_quality = quality
     s._active_is_playlist = is_playlist
     s._album_meta = album_meta
-    s._FLAC_QUALITY_SPECS = App._FLAC_QUALITY_SPECS
     for name in _ORG_METHODS:
         raw = inspect.getattr_static(App, name)
         if isinstance(raw, staticmethod):
@@ -74,13 +75,21 @@ def _touch(path, content="x"):
         fh.write(content)
 
 
+def _touch_flac(path, bits, rate):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(audio_samples.flac(bits, rate))
+
+
 # ── Test-plan item 1: Deezer album layout ──────────────────────────────────
 
 def test_plan1_deezer_album_layout(tmp_path):
     base = str(tmp_path)
     src = os.path.join(base, "Avenged Sevenfold - Nightmare (2010) [FLAC]")
-    _touch(os.path.join(src, "01. Avenged Sevenfold - Nightmare.flac"))
-    _touch(os.path.join(src, "02. Avenged Sevenfold - So Far Away.flac"))
+    _touch_flac(os.path.join(src, "01. Avenged Sevenfold - Nightmare.flac"),
+                16, 44100)
+    _touch_flac(os.path.join(src, "02. Avenged Sevenfold - So Far Away.flac"),
+                16, 44100)
     _touch(os.path.join(src, "cover.jpg"))
 
     s = _app(base, album_meta={"artist": "Avenged Sevenfold",
@@ -226,13 +235,14 @@ def test_plan4_playlists_subfolder_disabled_stays_flat(tmp_path):
 def test_plan5_qobuz_hires_album_layout(tmp_path):
     base = str(tmp_path)
     src = os.path.join(base, "Air - Moon Safari [FLAC]")
-    _touch(os.path.join(src, "01. Air - La Femme d'Argent.flac"))
+    _touch_flac(os.path.join(src, "01. Air - La Femme d'Argent.flac"),
+                24, 96000)
     _touch(os.path.join(src, "cover.jpg"))
     s = _app(base, album_meta={"artist": "Air", "album": "Moon Safari"},
              url="https://open.qobuz.com/album/abc123", quality="3")
     s._organize_download(src)
     t = _tree(base)
-    # Qobuz hi-res FLAC (quality 3) -> 24-bit / 96 kHz quality folder.
+    # 24-bit / 96 kHz comes from the file itself, not the requested tier.
     assert "Air/Moon Safari/FLAC (24B-96000kHz)/01. Air - La Femme d'Argent.flac" in t
     assert "Air/Moon Safari/FLAC (24B-96000kHz)/cover.jpg" in t
 
